@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "twocol-cc"
+version = "0.1.0"
+description = "Two-column newspaper-style TUI wrapper for Claude Code"
+requires-python = ">=3.11"
+dependencies = [
+    "rich>=14.0",
+    "prompt-toolkit>=3.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/twocol"]
+
+[project.scripts]
+twocol = "twocol.app:main"
