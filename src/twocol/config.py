@@ -77,6 +77,10 @@ class BehaviorConfig:
 @dataclass
 class MetaConfig:
     last_cc_version: str = ""
+    last_session_id: str = ""
+    companion_name: str = ""
+    companion_personality: str = ""
+    companion_hatched_at: str = ""
 
 
 @dataclass
@@ -178,7 +182,14 @@ def save_meta(config: Config) -> None:
     else:
         content = ""
 
-    meta_block = f'[meta]\nlast_cc_version = "{config.meta.last_cc_version}"\n'
+    meta_block = (
+        f'[meta]\n'
+        f'last_cc_version = "{config.meta.last_cc_version}"\n'
+        f'last_session_id = "{config.meta.last_session_id}"\n'
+        f'companion_name = "{config.meta.companion_name}"\n'
+        f'companion_personality = "{config.meta.companion_personality}"\n'
+        f'companion_hatched_at = "{config.meta.companion_hatched_at}"\n'
+    )
 
     if re.search(r"^\[meta\]", content, re.MULTILINE):
         content = re.sub(

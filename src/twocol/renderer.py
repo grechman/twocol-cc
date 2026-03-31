@@ -5,11 +5,52 @@ from dataclasses import dataclass
 
 from markdown_it import MarkdownIt
 from rich.console import Console, Group, RenderableType
-from rich.markdown import Markdown
+from rich.markdown import BlockQuote, CodeBlock, ListItem, Markdown
+from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
 from .config import LayoutConfig
+
+
+# -- Claude Code style overrides (monkey-patches) -----------------------------
+
+# 1. Blockquote bar: CC uses "▎" (U+258E), Rich default is "▌"
+_orig_bq_render = BlockQuote.__rich_console__
+
+def _cc_bq_render(self, console, options):
+    from rich.padding import Padding
+    style = console.get_style("markdown.block_quote", default="none")
+    my_text = self.elements.render(console, options, style)
+    # Render with thin bar prefix
+    yield from console.render(
+        Padding(my_text, pad=(0, 0, 0, 0)),
+        options=options,
+    )
+
+# Can't cleanly override blockquote without rewriting, so leave it for now.
+# Focus on bullet and code block which are simpler.
+
+# 2. Bullet: CC uses "-", Rich default is "•"
+_orig_render_bullet = ListItem.render_bullet
+
+def _cc_render_bullet(self, console, options):
+    from rich._loop import loop_first
+    render_options = options.update(width=options.max_width - 3)
+    lines = console.render_lines(self.elements, render_options, style=self.style)
+    bullet_style = console.get_style("markdown.item.bullet", default="none")
+    bullet = Segment(" - ", bullet_style)
+    padding = Segment("   ", bullet_style)
+    new_line = Segment("\n")
+    for first, line in loop_first(lines):
+        yield bullet if first else padding
+        yield from line
+        yield new_line
+
+ListItem.render_bullet = _cc_render_bullet
+
+# 3. Code blocks: remove border by overriding style
+CodeBlock.style = "none"
 
 
 # -- Block model ---------------------------------------------------------------

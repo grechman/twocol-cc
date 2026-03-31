@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import re
@@ -10,14 +11,31 @@ import sys
 import uuid
 from pathlib import Path
 
-from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.formatted_text import ANSI
-from prompt_toolkit.history import FileHistory
 from rich.console import Console
-from rich.panel import Panel
-from rich.text import Text
+from rich.theme import Theme
 
+from ._patch_banner import print_banner
+from ._patch_commands import EXTRA_COMMANDS, handle_extra_commands
+from .autocols import auto_columns
+from .bookmarks import BOOKMARK_COMMANDS, handle_bookmark_command
+from .branches import BRANCH_COMMANDS, handle_branch_command
+from .buddy import EXTRA_BUDDY_COMMANDS, handle_buddy_command, roll_companion, render_compact
+from .cache import CACHE_COMMANDS, get_cached, handle_cache_command, set_cached
+from .diff import DIFF_COMMANDS, handle_diff_command
+from .export import EXPORT_COMMANDS, handle_export_command
+from .plugins import PLUGIN_COMMANDS, handle_plugins_command, load_plugins
+from .tabs import TAB_COMMANDS, handle_tab_command, init_tabs
+from .templates import TEMPLATE_COMMANDS, handle_template_command
+from .themes import THEME_COMMANDS, get_theme, handle_theme_command
+from .visual import TimedStatus, format_cost_line, print_separator
+from ._patch_input import (
+    bottom_toolbar_factory,
+    create_prompt_session,
+    get_prompt_ansi,
+    prompt_with_continuation,
+)
 from .config import Config, load_config, needs_setup, run_setup, save_meta
 from .renderer import render_twocol
 
@@ -29,13 +47,34 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-console = Console(highlight=False)
+# Match Claude Code's markdown styling
+_CC_THEME = Theme({
+    "markdown.code": "rgb(177,185,249)",
+    "markdown.h1": "bold italic underline",
+    "markdown.h2": "bold",
+    "markdown.h3": "bold",
+    "markdown.h4": "bold",
+    "markdown.link": "blue",
+    "markdown.link_url": "dim blue",
+    "markdown.block_quote": "italic",
+})
+
+console = Console(highlight=False, theme=_CC_THEME)
 
 PROMPT_CHAR = "\u276f"  # ❯
 
-class _CommandCompleter(Completer):
-    """Slash command completer with full descriptions."""
+# Commands handled locally (highlighted cyan in autocomplete)
+_LOCAL_COMMANDS = {
+    "/columns", "/clear", "/cost", "/quit", "/exit", "/help",
+    "/model", "/rename", "/color", "/setup",
+    "/search", "/pin", "/copy", "/buddy",
+    "/theme", "/export", "/bookmark", "/bookmarks", "/goto",
+    "/diff", "/template", "/cache", "/plugins",
+    "/branch", "/branches", "/switch", "/tab",
+}
 
+
+class _CommandCompleter(Completer):
     def __init__(self, commands: dict[str, str]) -> None:
         self.commands = commands
 
@@ -46,11 +85,13 @@ class _CommandCompleter(Completer):
         for cmd in sorted(self.commands):
             if cmd.startswith(text):
                 desc = self.commands[cmd]
+                if cmd in _LOCAL_COMMANDS:
+                    display = [("class:completion-menu.completion ansicyan", cmd)]
+                else:
+                    display = cmd
                 yield Completion(
-                    cmd,
-                    start_position=-len(text),
-                    display=cmd,
-                    display_meta=desc,
+                    cmd, start_position=-len(text),
+                    display=display, display_meta=desc,
                 )
 
 
@@ -62,29 +103,41 @@ _ANSI_COLORS = {
     "orange": "33", "purple": "35", "pink": "95",
 }
 
-# Mutable state for accent color
 _state = {
-    "color": "bright_magenta",  # Rich color name
-    "ansi": "95",               # ANSI code
+    "color": "bright_magenta",
+    "ansi": "95",
     "session_name": "",
+    "pins": [],
 }
 
-# Claude Code built-in commands (not discoverable from filesystem)
+# All built-in commands
 _BUILTIN_COMMANDS: dict[str, str] = {
-    # twocol
+    # twocol core
     "/columns": "Toggle or set column count (1/2/3)",
-    "/clear": "Clear screen and history",
+    "/clear": "Clear screen and history (preserves pins)",
     "/cost": "Toggle cost display",
     "/quit": "Exit twocol",
     "/exit": "Exit twocol",
     "/help": "Show available commands",
-    # Claude Code built-in
-    "/compact": "Compact conversation context",
-    "/context": "Show context window usage",
     "/model": "Change or view model",
     "/rename": "Set session display name",
     "/color": "Change accent color (e.g. /color blue)",
     "/setup": "Re-run first-time setup (plan, budget)",
+    # feature modules
+    **EXTRA_COMMANDS,
+    **EXTRA_BUDDY_COMMANDS,
+    **THEME_COMMANDS,
+    **EXPORT_COMMANDS,
+    **BOOKMARK_COMMANDS,
+    **DIFF_COMMANDS,
+    **TEMPLATE_COMMANDS,
+    **CACHE_COMMANDS,
+    **PLUGIN_COMMANDS,
+    **BRANCH_COMMANDS,
+    **TAB_COMMANDS,
+    # Claude Code built-in (interactive only)
+    "/compact": "Compact conversation context",
+    "/context": "Show context window usage",
     "/init": "Initialize CLAUDE.md in project",
     "/resume": "Resume a previous session",
     "/vim": "Toggle vim mode",
@@ -102,7 +155,6 @@ _BUILTIN_COMMANDS: dict[str, str] = {
     "/allowed-tools": "Manage allowed tools",
 }
 
-# Commands only available in interactive Claude Code
 _INTERACTIVE_ONLY = {
     "/compact", "/context", "/init", "/resume", "/vim",
     "/config", "/permissions", "/mcp", "/terminal-setup", "/doctor",
@@ -117,8 +169,32 @@ def main() -> None:
     else:
         config = _parse_args()
     messages: list[tuple[str, str]] = []
-    session_id: str | None = None
     total_cost = 0.0
+
+    # Resume previous session
+    session_id: str | None = config.meta.last_session_id or None
+    if session_id:
+        _state["resumed"] = True
+
+    # Hydrate companion from persisted meta
+    if config.meta.companion_name:
+        try:
+            bones = roll_companion(getpass.getuser())
+            bones.name = config.meta.companion_name
+            bones.personality = config.meta.companion_personality
+            _state["companion"] = bones
+        except Exception:
+            pass
+
+    # Smart auto-columns on startup
+    if config.layout.columns == 2:
+        config.layout.columns = auto_columns(console.width)
+
+    # Load plugins
+    plugins = load_plugins()
+
+    # Initialize tabs
+    init_tabs(_state)
 
     claude_bin = shutil.which("claude")
     if not claude_bin:
@@ -126,29 +202,26 @@ def main() -> None:
         sys.exit(1)
 
     version = _get_version(claude_bin)
-    _print_banner(version)
+    print_banner(version, config, _state, console)
     _check_cc_update(version, config)
 
-    # Build command registry with descriptions
     all_commands = _discover_commands()
+    # Add plugin commands
+    for p in plugins:
+        for cmd, desc in p.commands.items():
+            all_commands[cmd] = f"[plugin:{p.name}] {desc}"
 
-    # Tab completion with full descriptions
-    session: PromptSession | None = None
-    try:
-        completer = _CommandCompleter(all_commands)
-        history_path = Path.home() / ".twocol_history"
-        session = PromptSession(
-            history=FileHistory(str(history_path)),
-            completer=completer,
-        )
-    except Exception:
-        pass
+    completer = _CommandCompleter(all_commands)
+    history_path = str(Path.home() / ".twocol_history")
+    session = create_prompt_session(completer, history_path, config, _state, all_commands)
+    toolbar = bottom_toolbar_factory(config, _state, all_commands)
 
     while True:
         try:
-            prompt_ansi = f"\x1b[1;{_state['ansi']}m{PROMPT_CHAR}\x1b[0m "
             if session:
-                text = session.prompt(ANSI(prompt_ansi)).strip()
+                text = prompt_with_continuation(
+                    session, get_prompt_ansi(_state), toolbar
+                ).strip()
             else:
                 text = input(f"{PROMPT_CHAR} ").strip()
         except (EOFError, KeyboardInterrupt):
@@ -157,34 +230,64 @@ def main() -> None:
         if not text:
             continue
 
-        if text.startswith("/"):
-            if _handle_command(text, config, messages, total_cost):
-                continue
+        # Extract /commands from any line
+        lines = text.split("\n")
+        chat_lines = []
 
-            cmd_name = text.split()[0].lower()
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("/"):
+                cmd_name = stripped.split()[0].lower()
+                if _handle_command(stripped, config, messages, total_cost, plugins):
+                    pass  # handled
+                elif cmd_name in _INTERACTIVE_ONLY:
+                    console.print(f"[dim]{cmd_name} requires interactive Claude Code[/]")
+                elif cmd_name not in all_commands:
+                    console.print(f"[dim]Unknown command: {cmd_name}[/]")
+                else:
+                    chat_lines.append(line)
+            else:
+                chat_lines.append(line)
 
-            # Interactive-only Claude Code commands
-            if cmd_name in _INTERACTIVE_ONLY:
-                console.print(
-                    f"[dim]{cmd_name} requires interactive Claude Code "
-                    f"(not available in twocol mode)[/]"
-                )
-                continue
+        # Handle tab/branch switches
+        switch = _state.pop("switch_to", None)
+        if switch:
+            messages.clear()
+            messages.extend(switch.get("messages", []))
+            session_id = switch.get("session_id", session_id)
+            if "total_cost" in switch:
+                total_cost = switch["total_cost"]
+            continue
 
-            # Unknown command
-            if cmd_name not in all_commands:
-                console.print(f"[dim]Unknown command: {cmd_name}[/]")
-                console.print("[dim]Tab to see available commands.[/]")
-                continue
+        # Handle goto (redisplay from bookmark)
+        goto = _state.pop("goto_messages", None)
+        if goto:
+            _redraw(goto, config)
+            continue
 
-            # Known skill — forward to Claude as message
+        text = "\n".join(chat_lines).strip()
+        if not text:
+            continue
 
         messages.append(("user", text))
 
-        cmd = [
-            claude_bin, "-p",
-            "--output-format", "json",
-        ]
+        # Check cache
+        if _state.get("cache_enabled"):
+            cached = get_cached(text, session_id)
+            if cached:
+                _state["cache_hits"] = _state.get("cache_hits", 0) + 1
+                clean, cost = cached
+                console.print()
+                console.print("[dim](cached)[/]")
+                rendered = render_twocol(clean, console.width, config.layout, config.theme.code_theme)
+                console.print(rendered)
+                messages.append(("assistant", clean))
+                console.print()
+                continue
+            _state["cache_misses"] = _state.get("cache_misses", 0) + 1
+
+        # Build command
+        cmd = [claude_bin, "-p", "--output-format", "json"]
         if session_id:
             cmd.extend(["--resume", session_id])
         if config.claude.model:
@@ -196,7 +299,8 @@ def main() -> None:
         cmd.extend(config.claude.extra_args)
         cmd.append(text)
 
-        with console.status("[dim]Thinking...[/]", spinner="dots"):
+        # Run query with timed spinner
+        with TimedStatus(console):
             proc = subprocess.run(
                 cmd, capture_output=True, text=True,
                 encoding="utf-8", stdin=subprocess.DEVNULL,
@@ -210,55 +314,51 @@ def main() -> None:
         result_text, cost, sid = _parse_result(proc.stdout)
         if sid:
             session_id = sid
+            config.meta.last_session_id = sid
+            try:
+                save_meta(config)
+            except Exception:
+                pass
         total_cost += cost
         clean = result_text.strip()
 
+        # Cache the response
+        if _state.get("cache_enabled") and clean:
+            set_cached(text, session_id, clean, cost)
+
         if clean:
-            console.print()
+            # Run plugin post-processors
+            for p in plugins:
+                if p.on_response:
+                    try:
+                        modified = p.on_response(clean, console)
+                        if modified:
+                            clean = modified
+                    except Exception:
+                        pass
+
+            print_separator(console)
             rendered = render_twocol(
                 clean, console.width, config.layout, config.theme.code_theme
             )
             console.print(rendered)
             messages.append(("assistant", clean))
+
+            # Update current tab
+            if "tabs" in _state:
+                idx = _state.get("active_tab", 0)
+                _state["tabs"][idx]["messages"] = list(messages)
+                _state["tabs"][idx]["total_cost"] = total_cost
+
             if config.behavior.show_cost:
-                budget = config.behavior.five_hour_budget_usd
-                if budget > 0:
-                    pct = (total_cost / budget) * 100
-                    console.print(
-                        f"\n  [dim]${cost:.4f}  "
-                        f"(session: ${total_cost:.4f} / "
-                        f"${budget:.2f} = {pct:.1f}% of 5h)[/]"
-                    )
-                else:
-                    console.print(f"\n  [dim]${cost:.4f}[/]")
+                cost_line = format_cost_line(
+                    cost, total_cost, config.behavior.five_hour_budget_usd
+                )
+                console.print(cost_line)
             console.print()
 
 
-def _print_banner(version: str) -> None:
-    cwd = os.getcwd()
-    banner = Text()
-    banner.append("  \u2733 ", style=f"bold {_state['color']}")
-    banner.append("Claude Code", style="bold")
-    if version:
-        banner.append(f" {version}")
-    banner.append(" (two-column mode)", style="dim")
-
-    console.print()
-    console.print(
-        Panel(
-            f"{banner}\n\n"
-            f"  [dim]/help[/] for help\n\n"
-            f"  [dim]cwd:[/] {cwd}",
-            border_style=_state["color"],
-            expand=False,
-            padding=(0, 1),
-        )
-    )
-    console.print()
-
-
 def _check_cc_update(version: str, config: Config) -> None:
-    """Warn if Claude Code version changed since last run."""
     if not version:
         return
     last = config.meta.last_cc_version
@@ -266,8 +366,7 @@ def _check_cc_update(version: str, config: Config) -> None:
         console.print(
             f"  [bold yellow]\u26a0[/]  Claude Code updated: "
             f"[dim]{last}[/] \u2192 [bold]{version}[/]\n"
-            f"     [dim]New commands or features may be available. "
-            f"Review changelog and consider adding to twocol.[/]\n"
+            f"     [dim]New commands or features may be available.[/]\n"
         )
     if last != version:
         config.meta.last_cc_version = version
@@ -278,11 +377,9 @@ def _check_cc_update(version: str, config: Config) -> None:
 
 
 def _discover_commands() -> dict[str, str]:
-    """Build {'/command': 'description'} from builtins + filesystem scan."""
     commands: dict[str, str] = dict(_BUILTIN_COMMANDS)
     home = Path.home()
 
-    # Claude Code global commands (.md files)
     cmd_dir = home / ".claude" / "commands"
     if cmd_dir.is_dir():
         for p in cmd_dir.glob("*.md"):
@@ -290,7 +387,6 @@ def _discover_commands() -> dict[str, str]:
             if name not in commands:
                 commands[name] = _read_md_desc(p)
 
-    # Claude Code global skills (directories with SKILL.md)
     skills_dir = home / ".claude" / "skills"
     if skills_dir.is_dir():
         for p in skills_dir.iterdir():
@@ -299,7 +395,6 @@ def _discover_commands() -> dict[str, str]:
                 if name not in commands:
                     commands[name] = _read_skill_desc(p)
 
-    # Project-level commands/skills
     for d in [Path(".claude/commands"), Path(".claude/skills")]:
         if d.is_dir():
             for p in d.iterdir():
@@ -316,7 +411,6 @@ def _discover_commands() -> dict[str, str]:
 
 
 def _read_skill_desc(skill_dir: Path) -> str:
-    """Extract description from SKILL.md frontmatter."""
     skill_file = skill_dir / "SKILL.md"
     if not skill_file.is_file():
         return ""
@@ -324,20 +418,19 @@ def _read_skill_desc(skill_dir: Path) -> str:
         text = skill_file.read_text(encoding="utf-8", errors="ignore")[:500]
         m = re.search(r'description:\s*["\']?(.+?)["\']?\s*$', text, re.MULTILINE)
         if m:
-            return m.group(1).strip()[:80]
+            return m.group(1).strip()
     except Exception:
         pass
     return ""
 
 
 def _read_md_desc(md_path: Path) -> str:
-    """Extract first meaningful line from a command .md file."""
     try:
         lines = md_path.read_text(encoding="utf-8", errors="ignore").splitlines()[:10]
         for line in lines:
             line = line.strip()
             if line and not line.startswith("#") and not line.startswith("---"):
-                return line[:80]
+                return line
     except Exception:
         pass
     return ""
@@ -355,7 +448,6 @@ def _get_version(claude_bin: str) -> str:
 
 
 def _parse_result(stdout: str) -> tuple[str, float, str]:
-    """Returns (result_text, cost, session_id)."""
     try:
         data = json.loads(stdout)
         return (
@@ -372,17 +464,101 @@ def _handle_command(
     config: Config,
     messages: list[tuple[str, str]],
     total_cost: float,
+    plugins: list = (),
 ) -> bool:
     parts = cmd.strip().split(maxsplit=1)
     name = parts[0].lower()
     arg = parts[1] if len(parts) > 1 else ""
 
+    # Delegate to search/pin/copy
+    if handle_extra_commands(name, arg, config, messages, console, _state):
+        return True
+
+    # Buddy
+    if name == "/buddy":
+        handle_buddy_command(arg, {}, console, _state)
+        comp = _state.get("companion")
+        if comp:
+            config.meta.companion_name = getattr(comp, "name", "")
+            config.meta.companion_personality = getattr(comp, "personality", "")
+            config.meta.companion_hatched_at = str(getattr(comp, "hatched_at", ""))
+            try:
+                save_meta(config)
+            except Exception:
+                pass
+        return True
+
+    # Theme
+    if name == "/theme":
+        handle_theme_command(arg, console, _state)
+        return True
+
+    # Export
+    if name == "/export":
+        handle_export_command(arg, messages, console)
+        return True
+
+    # Bookmarks / goto
+    if name in ("/bookmark", "/bookmarks", "/goto"):
+        handle_bookmark_command(name, arg, messages, console, _state)
+        return True
+
+    # Diff
+    if name == "/diff":
+        handle_diff_command(arg, messages, console)
+        return True
+
+    # Templates
+    if name == "/template":
+        result = handle_template_command(arg, console, _state)
+        if isinstance(result, str):
+            # Template text returned — inject as next message
+            console.print(f"[dim]Template: {result[:60]}...[/]" if len(result) > 60 else f"[dim]Template: {result}[/]")
+        return True
+
+    # Cache
+    if name == "/cache":
+        handle_cache_command(arg, console, _state)
+        return True
+
+    # Plugins
+    if name == "/plugins":
+        handle_plugins_command(arg, console, plugins)
+        return True
+
+    # Branches
+    if name in ("/branch", "/branches", "/switch"):
+        handle_branch_command(name, arg, messages, console, _state)
+        return True
+
+    # Tabs
+    if name == "/tab":
+        _state["messages"] = messages
+        _state["session_id"] = config.meta.last_session_id
+        _state["total_cost"] = total_cost
+        handle_tab_command(arg, console, _state)
+        return True
+
+    # Plugin commands
+    for p in plugins:
+        if name in p.commands and p.handle_command:
+            try:
+                p.handle_command(name, arg, messages, console, _state)
+                return True
+            except Exception:
+                pass
+
     if name in ("/quit", "/exit"):
         raise SystemExit(0)
 
     if name == "/clear":
+        pins = _state.get("pins", [])
         console.clear()
         messages.clear()
+        if pins:
+            for _msg_num, role, text in pins:
+                messages.append((role, text))
+            console.print(f"[dim]{len(pins)} pinned message(s) restored.[/]")
         return True
 
     if name == "/columns":
@@ -403,8 +579,7 @@ def _handle_command(
             config.claude.model = arg
             console.print(f"[dim]Model set to: {arg}[/]")
         else:
-            current = config.claude.model or "(default)"
-            console.print(f"[dim]Current model: {current}[/]")
+            console.print(f"[dim]Current model: {config.claude.model or '(default)'}[/]")
         return True
 
     if name == "/rename":
@@ -412,8 +587,7 @@ def _handle_command(
             _state["session_name"] = arg
             console.print(f"[dim]Session renamed to: {arg}[/]")
         else:
-            current = _state["session_name"] or "(unnamed)"
-            console.print(f"[dim]Session name: {current}[/]")
+            console.print(f"[dim]Session name: {_state['session_name'] or '(unnamed)'}[/]")
         return True
 
     if name == "/color":
@@ -441,15 +615,30 @@ def _handle_command(
         c = _state["color"]
         console.print(f"\n[bold]twocol commands:[/]")
         console.print(f"  [bold {c}]/columns[/] [1|2|3]  Toggle or set column count")
-        console.print(f"  [bold {c}]/clear[/]            Clear screen")
+        console.print(f"  [bold {c}]/clear[/]            Clear screen (preserves pins)")
         console.print(f"  [bold {c}]/cost[/]             Toggle cost display")
         console.print(f"  [bold {c}]/model[/] [name]     Change or view model")
         console.print(f"  [bold {c}]/rename[/] [name]    Set session display name")
         console.print(f"  [bold {c}]/color[/] [name]     Change accent color")
+        console.print(f"  [bold {c}]/theme[/] [name]     Switch color theme")
+        console.print(f"  [bold {c}]/search[/] <text>    Search conversation")
+        console.print(f"  [bold {c}]/pin[/] [n|list|clear] Pin a response")
+        console.print(f"  [bold {c}]/copy[/] [n]         Copy response to clipboard")
+        console.print(f"  [bold {c}]/export[/] [md|html|json] Export conversation")
+        console.print(f"  [bold {c}]/diff[/] [N M]       Compare responses")
+        console.print(f"  [bold {c}]/bookmark[/] [label] Bookmark position")
+        console.print(f"  [bold {c}]/goto[/] <label>     Jump to bookmark")
+        console.print(f"  [bold {c}]/template[/]         Prompt templates")
+        console.print(f"  [bold {c}]/cache[/]            Toggle response caching")
+        console.print(f"  [bold {c}]/branch[/] [label]   Branch conversation")
+        console.print(f"  [bold {c}]/switch[/] <label>   Switch branch")
+        console.print(f"  [bold {c}]/tab[/] [new|list|N] Session tabs")
+        console.print(f"  [bold {c}]/plugins[/]          List loaded plugins")
+        console.print(f"  [bold {c}]/buddy[/]            Your coding companion")
+        console.print(f"  [bold {c}]/setup[/]            Reconfigure plan/budget")
         console.print(f"  [bold {c}]/quit[/]             Exit")
         console.print()
-        console.print("  [dim]Tab to autocomplete all commands with descriptions.[/]")
-        console.print("  [dim]Up/Down for history.[/]")
+        console.print("  [dim]Tab to autocomplete. \\+Enter for multi-line. Up/Down for history.[/]")
         console.print()
         return True
 
@@ -462,7 +651,7 @@ def _redraw(messages: list[tuple[str, str]], config: Config) -> None:
         if role == "user":
             console.print(f"[bold {_state['color']}]{PROMPT_CHAR}[/] {content}")
         else:
-            console.print()
+            print_separator(console)
             rendered = render_twocol(
                 content, console.width, config.layout, config.theme.code_theme
             )
@@ -475,6 +664,7 @@ def _parse_args() -> Config:
     parser.add_argument("--config", type=Path, help="Path to config.toml")
     parser.add_argument("--columns", type=int, choices=[1, 2, 3], help="Column count")
     parser.add_argument("--model", help="Claude model")
+    parser.add_argument("--new", action="store_true", help="Start fresh session")
     args = parser.parse_args()
 
     config = load_config(args.config)
@@ -482,4 +672,6 @@ def _parse_args() -> Config:
         config.layout.columns = args.columns
     if args.model:
         config.claude.model = args.model
+    if args.new:
+        config.meta.last_session_id = ""
     return config
