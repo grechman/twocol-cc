@@ -79,9 +79,15 @@ def handle_theme_command(arg: str, console, state: dict) -> bool:
         return True
 
     theme = get_theme(arg)
-    # Apply to the live console by pushing the new theme styles
-    for style_name, style_obj in theme.styles.items():
-        console._styles[style_name] = style_obj
+    # Apply theme styles to the console's style stack
+    if hasattr(console, "_theme_stack"):
+        console.push_theme(theme)
+    else:
+        # Fallback: update via the public API
+        try:
+            console.push_theme(theme)
+        except Exception:
+            pass
 
     state["theme"] = arg
     console.print(f"[dim]Theme switched to [bold]{arg}[/bold].[/]")

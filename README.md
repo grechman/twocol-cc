@@ -47,7 +47,7 @@ A Python terminal wrapper around Claude Code that renders AI responses in newspa
 
 ## Installation
 
-Requires Python 3.11+ and Claude Code (`claude` on PATH).
+Requires Python 3.11+ and Claude Code (`claude` on PATH). Works on Windows (cmd, Windows Terminal, PowerShell), macOS, and Linux.
 
 ```
 git clone https://github.com/dyed-eye/twocol-cc.git

@@ -65,9 +65,17 @@ def print_banner(version: str, config, state: dict, console) -> None:
     companion = state.get("companion")
     if companion:
         try:
-            from .buddy import render_compact
+            from .buddy import render_compact, RARITY_STARS, RARITY_COLORS
             face = render_compact(companion)
-            chips.append(face)
+            name = getattr(companion, "name", "")
+            species = getattr(companion, "species", "")
+            rarity = getattr(companion, "rarity", "common")
+            shiny = getattr(companion, "shiny", False)
+            stars = RARITY_STARS.get(rarity, "")
+            label = f"{face} {name}" if name else face
+            if shiny:
+                label += " [bold yellow]SHINY[/bold yellow]"
+            chips.append(label)
         except Exception:
             pass
 
