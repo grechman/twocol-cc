@@ -1,1 +1,15 @@
 __pycache__/
+*.pyc
+*.pyo
+config.toml
+dist/
+build/
+*.egg-info/
+*.egg
+*.whl
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.twocol_history
+twocol-export-*
+.env

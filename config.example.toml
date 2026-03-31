@@ -1,0 +1,31 @@
+# twocol-cc configuration
+# Copy to %APPDATA%/twocol-cc/config.toml or ./config.toml
+
+[claude]
+model = ""
+permission_mode = "default"
+allowed_tools = []
+extra_args = []
+
+[layout]
+columns = 2
+gutter_width = 4
+min_column_width = 30
+full_width_types = ["code", "table", "heading"]
+
+[theme]
+code_theme = "monokai"
+
+[behavior]
+stream_single_column = true
+show_cost = true
+# Your 5-hour budget in USD (0 = don't show percentage)
+# Pro ($20/mo): 5.0 | Max 5x ($100/mo): 25.0 | Max 20x ($200/mo): 100.0
+five_hour_budget_usd = 0.0
+
+[meta]
+last_cc_version = ""
+last_session_id = ""
+companion_name = ""
+companion_personality = ""
+companion_hatched_at = ""
