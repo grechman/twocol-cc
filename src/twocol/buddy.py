@@ -534,6 +534,27 @@ def handle_buddy_command(arg: str, config_meta, console, state: dict) -> bool:
 # Integration hook
 # ---------------------------------------------------------------------------
 
+def get_personality_modifiers(companion: CompanionBones | Companion | None) -> dict[str, int]:
+    """Export companion stats relevant to Auto-Tama as a dict.
+
+    Returns CHAOS, PATIENCE, and WISDOM values (0-100).
+    If no companion is provided, returns neutral defaults (50).
+    """
+    defaults = {"CHAOS": 50, "PATIENCE": 50, "WISDOM": 50}
+    if companion is None:
+        return defaults
+
+    stats = getattr(companion, "stats", None)
+    if not stats:
+        return defaults
+
+    return {
+        "CHAOS": stats.get("CHAOS", 50),
+        "PATIENCE": stats.get("PATIENCE", 50),
+        "WISDOM": stats.get("WISDOM", 50),
+    }
+
+
 EXTRA_BUDDY_COMMANDS = {
     '/buddy': 'Your tamagotchi companion (pet, stats, mute)',
 }
