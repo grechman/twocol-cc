@@ -1,0 +1,90 @@
+phase: 3
+title: "PTY Wrapper"
+status: complete
+steps:
+  3.1:
+    title: "pty_wrapper.py - PTY spawn and I/O loop"
+    status: complete
+    files_created:
+      - src/twocol/pty_wrapper.py
+    details: |
+      PtyWrapper class using pty.fork(). Constructor takes cmd list + optional env.
+      start(), write(bytes), read(timeout) with select.select(), stop() with
+      SIGTERM/SIGKILL, alive property, run_loop(on_output) blocking read loop.
+      build_claude_cmd() helper builds interactive claude command (NOT -p mode).
+      Smoke tested with echo command - write/read roundtrip works.
+
+  3.2:
+    title: "screen.py - pyte virtual terminal + region classifier"
+    status: complete
+    files_created:
+      - src/twocol/screen.py
+    files_modified:
+      - pyproject.toml
+    details: |
+      ScreenParser class wrapping pyte.Screen + pyte.Stream.
+      feed(bytes), classify_output() -> list[Region] with types:
+      ASSISTANT_RESPONSE, TOOL_OUTPUT, PERMISSION_PROMPT, STATUS, PASSTHROUGH.
+      get_assistant_markdown(), detect_alt_screen() tracking ESC[?1049h/l,
+      extract_cost() with regex, has_permission_prompt(), reset().
+      Added pyte>=0.8 to pyproject.toml dependencies.
+      Smoke tested: region classification and alt-screen detection work.
+
+  3.3:
+    title: "app.py main loop rewrite to use PTY"
+    status: complete
+    files_modified:
+      - src/twocol/app.py
+    details: |
+      Replaced subprocess.run(claude -p ...) with PtyWrapper event loop.
+      New flow: start PtyWrapper -> send user text -> read PTY output ->
+      feed to ScreenParser -> extract markdown -> render_twocol -> display.
+      Added _drain_pty_output(), _collect_response(), _run_passthrough().
+      Removed subprocess.run block, _parse_result() kept for compatibility,
+      removed TimedStatus import (Claude handles its own spinner in PTY).
+      Preserved ALL /command handling. Interactive-only commands now forwarded
+      to PTY instead of being rejected. PTY cleaned up on exit.
+      Removed init_tabs() call and tab-related state management.
+
+  3.4:
+    title: "_patch_input.py PTY keystroke forwarding"
+    status: complete
+    files_modified:
+      - src/twocol/_patch_input.py
+    details: |
+      Added C-g keybinding that forwards to PTY when alt-screen detected.
+      Added docstring explaining command mode vs passthrough mode.
+      Updated toolbar to show PTY status when active.
+
+  3.5:
+    title: "Delete obsolete files"
+    status: complete
+    files_deleted:
+      - src/twocol/claude.py
+      - src/twocol/streaming.py
+      - src/twocol/tabs.py
+    files_modified:
+      - src/twocol/app.py
+    details: |
+      Deleted claude.py (async subprocess, replaced by pty_wrapper.py),
+      streaming.py (unused streaming, replaced by PTY stream),
+      tabs.py (replaced by VCS-backed branches from Phase 2).
+      Removed TAB_COMMANDS import, init_tabs() call, /tab handler,
+      /tab from _LOCAL_COMMANDS, /tab from help text, tab state updates.
+      All modules import without errors.
+
+verification:
+  - "python -c 'import twocol' -- OK"
+  - "python -c 'from twocol.app import main' -- OK"
+  - "PtyWrapper smoke test with echo -- roundtrip works"
+  - "ScreenParser region classification -- correct"
+  - "ScreenParser alt-screen detection -- correct"
+  - "All 18 remaining modules import without error"
+  - "No dangling references to deleted files"
+
+notes: |
+  _parse_result() left in app.py for now - it's not called by the main loop
+  but could be useful for fallback/testing. TimedStatus class remains in
+  visual.py but is no longer imported by app.py.
+  The passthrough mode uses termios raw mode for direct keystroke forwarding.
+  Cost extraction from PTY output uses regex on screen content.

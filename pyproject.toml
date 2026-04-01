@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "rich>=14.0",
     "prompt-toolkit>=3.0",
+    "pyte>=0.8",
 ]
 
 [tool.hatch.build.targets.wheel]

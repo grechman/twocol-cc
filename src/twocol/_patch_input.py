@@ -1,4 +1,12 @@
-"""Prompt input configuration: keybindings, toolbar, wrapping completions."""
+"""Prompt input configuration: keybindings, toolbar, wrapping completions.
+
+Supports two modes when a PTY wrapper is active:
+- **command mode** (default): prompt_toolkit handles input; /commands are
+  intercepted locally, regular text is sent to the PTY.
+- **passthrough mode**: raw keystrokes are forwarded directly to the PTY
+  master fd.  Activated when Claude enters an interactive sub-process
+  (e.g. editor in alt-screen mode).
+"""
 
 from __future__ import annotations
 
@@ -129,7 +137,11 @@ class _CommandHighlighter(Lexer):
 
 
 def create_prompt_session(completer, history_path: str, config, state: dict, commands: dict[str, str] | None = None):
-    """Create a PromptSession, swap completion renderer for wrapping version."""
+    """Create a PromptSession, swap completion renderer for wrapping version.
+
+    When ``state["pty"]`` is set and ``state["screen"]`` reports alt-screen,
+    Ctrl-G is forwarded raw to the PTY instead of being handled locally.
+    """
     kb = KeyBindings()
 
     @kb.add("escape", "enter")
@@ -142,6 +154,15 @@ def create_prompt_session(completer, history_path: str, config, state: dict, com
         pos = buf.document.find_previous_word_beginning(count=1)
         if pos:
             buf.delete_before_cursor(count=-pos)
+
+    @kb.add("c-g", eager=True)
+    def _ctrl_g(event):
+        """Forward C-g to PTY when alt-screen is active, otherwise ignore."""
+        pty = state.get("pty")
+        screen = state.get("screen")
+        if pty and screen and screen.detect_alt_screen():
+            pty.write(b"\x07")  # C-g = BEL
+        # Otherwise do nothing (no local C-g action defined).
 
     try:
         lexer = _CommandHighlighter(commands) if commands else None
@@ -192,6 +213,10 @@ def bottom_toolbar_factory(config, state: dict, commands: dict[str, str]):
         parts = [f"model: {model}", f"{cols}-col", f"color: {color}"]
         if name:
             parts.insert(1, f"session: {name}")
+        # Show PTY status.
+        pty = state.get("pty")
+        if pty and hasattr(pty, "alive") and pty.alive:
+            parts.append("pty: active")
         return [("bg:#1a1a1a #888888", " " + " | ".join(parts) + " ")]
 
     return _toolbar

@@ -365,6 +365,105 @@ def main() -> None:
         pty.stop()
 
 
+def _drain_pty_output(
+    pty: PtyWrapper, screen: ScreenParser, timeout: float = 1.0
+) -> None:
+    """Read and discard PTY output for *timeout* seconds (initialization)."""
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        data = pty.read(timeout=0.05)
+        if data:
+            screen.feed(data)
+
+
+def _collect_response(
+    pty: PtyWrapper,
+    screen: ScreenParser,
+    rich_console: Console,
+) -> tuple[str, float]:
+    """Read PTY output until Claude's response appears complete.
+
+    Passes raw output through to the terminal so the user sees Claude
+    working in real time. Once the response settles (no new output for
+    a quiet period), extracts the assistant markdown via ScreenParser.
+
+    Returns (clean_text, cost).
+    """
+    import time
+
+    screen.reset()
+    quiet_threshold = 2.0  # seconds of silence = response done
+    last_output = time.monotonic()
+    cost = 0.0
+
+    while pty.alive:
+        data = pty.read(timeout=0.1)
+        if data:
+            last_output = time.monotonic()
+            screen.feed(data)
+            # Pass through raw output so the user sees Claude working.
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+        else:
+            # Check if we've been quiet long enough.
+            if time.monotonic() - last_output > quiet_threshold:
+                break
+
+    # Extract the assistant's response from the screen.
+    clean = screen.get_assistant_markdown() or ""
+    cost_info = screen.extract_cost()
+    if cost_info:
+        cost = cost_info[0]
+
+    # Clear the raw output Claude printed so we can re-render it.
+    # Move cursor to start and clear screen below.
+    lines_to_clear = clean.count("\n") + 20  # generous estimate
+    if lines_to_clear > 0:
+        sys.stdout.write(f"\033[{lines_to_clear}A\033[J")
+        sys.stdout.flush()
+
+    return clean.strip(), cost
+
+
+def _run_passthrough(
+    pty: PtyWrapper,
+    screen: ScreenParser,
+    messages: list[tuple[str, str]],
+    config: Config,
+    plugins: list,
+) -> None:
+    """Run in passthrough mode: forward raw keystrokes to PTY.
+
+    This is used when Claude enters an interactive sub-mode (e.g. editor).
+    Exits when the PTY child exits or when the user presses Escape.
+    """
+    import select as _select
+
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        while pty.alive:
+            # Check for input from user.
+            readable, _, _ = _select.select([fd, pty.master_fd], [], [], 0.05)
+            for r in readable:
+                if r == fd:
+                    key = os.read(fd, 1024)
+                    if key == b"\x1b" and not screen.detect_alt_screen():
+                        # Escape pressed outside alt-screen: exit passthrough.
+                        return
+                    pty.write(key)
+                elif r == pty.master_fd:
+                    data = pty.read(timeout=0)
+                    if data:
+                        screen.feed(data)
+                        sys.stdout.buffer.write(data)
+                        sys.stdout.buffer.flush()
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+
 def _check_cc_update(version: str, config: Config) -> None:
     if not version:
         return
