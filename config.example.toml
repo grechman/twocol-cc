@@ -4,6 +4,7 @@
 [claude]
 model = ""
 permission_mode = "default"
+bypass_permissions = false
 allowed_tools = []
 extra_args = []
 
@@ -21,7 +22,32 @@ stream_single_column = true
 show_cost = true
 # Your 5-hour budget in USD (0 = don't show percentage)
 # Pro ($20/mo): 5.0 | Max 5x ($100/mo): 25.0 | Max 20x ($200/mo): 100.0
+persist_sessions = true
 five_hour_budget_usd = 0.0
+
+[auto_tama]
+# Mode: "off" (disabled), "advisory" (log only), "gate" (intercept permissions)
+mode = "off"
+# Model used for Stage 2 classifier calls
+classifier_model = "sonnet"
+# Maximum total denials before falling back to user
+max_denials = 20
+# Maximum consecutive denials before falling back to user
+max_consecutive_denials = 3
+# Use companion personality stats to adjust approval thresholds
+personality_modifiers = true
+# Show burn rate warnings in status line
+warn_burn_rate = true
+
+[vcs]
+# Backend: "auto" (detect jj then git), "git", or "jj"
+backend = "auto"
+# Prefix for managed branches (e.g. twocol/feature-name)
+branch_prefix = "twocol"
+
+[buddy]
+# Enable the coding companion
+enabled = true
 
 [meta]
 last_cc_version = ""

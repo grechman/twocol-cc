@@ -8,12 +8,15 @@ from pathlib import Path
 import pytest
 
 from twocol.config import (
+    AutoTamaConfig,
     BehaviorConfig,
+    BuddyConfig,
     ClaudeConfig,
     Config,
     LayoutConfig,
     MetaConfig,
     ThemeConfig,
+    VcsConfig,
     _merge,
     config_dir,
     load_config,
@@ -238,7 +241,10 @@ class TestMerge:
         assert result == {}
 
     def test_works_with_all_dataclass_types(self) -> None:
-        for dc in (ClaudeConfig, LayoutConfig, ThemeConfig, BehaviorConfig, MetaConfig):
+        for dc in (
+            ClaudeConfig, LayoutConfig, ThemeConfig, BehaviorConfig,
+            AutoTamaConfig, VcsConfig, BuddyConfig, MetaConfig,
+        ):
             expected_names = {f.name for f in fields(dc)}
             dummy = {name: "x" for name in expected_names}
             result = _merge(dc, dummy)

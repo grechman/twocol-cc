@@ -665,6 +665,22 @@ def _parse_args() -> Config:
     parser.add_argument("--columns", type=int, choices=[1, 2, 3], help="Column count")
     parser.add_argument("--model", help="Claude model")
     parser.add_argument("--new", action="store_true", help="Start fresh session")
+    parser.add_argument(
+        "--bypass-permissions", action="store_true",
+        help="Bypass permission prompts",
+    )
+    parser.add_argument(
+        "--auto-tama", choices=["off", "advisory", "gate"],
+        help="Auto-tama mode (off/advisory/gate)",
+    )
+    parser.add_argument(
+        "--vcs", choices=["auto", "git", "jj"],
+        help="VCS backend override (auto/git/jj)",
+    )
+    parser.add_argument(
+        "--teleport", metavar="SESSION_ID",
+        help="Resume a specific session (passed as --resume to claude)",
+    )
     args = parser.parse_args()
 
     config = load_config(args.config)
@@ -674,4 +690,12 @@ def _parse_args() -> Config:
         config.claude.model = args.model
     if args.new:
         config.meta.last_session_id = ""
+    if args.bypass_permissions:
+        config.claude.bypass_permissions = True
+    if args.auto_tama:
+        config.auto_tama.mode = args.auto_tama
+    if args.vcs:
+        config.vcs.backend = args.vcs
+    if args.teleport:
+        config.meta.last_session_id = args.teleport
     return config

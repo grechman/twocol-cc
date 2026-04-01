@@ -19,6 +19,7 @@ DEFAULT_CONFIG = """\
 [claude]
 model = ""
 permission_mode = "default"
+bypass_permissions = false
 allowed_tools = []
 extra_args = []
 
@@ -34,9 +35,25 @@ code_theme = "monokai"
 [behavior]
 stream_single_column = true
 show_cost = true
+persist_sessions = true
 # Your 5-hour budget in USD. Common values:
 #   Pro ($20/mo): 5.0  |  Max 5x ($100/mo): 25.0  |  Max 20x ($200/mo): 100.0
 five_hour_budget_usd = {budget}
+
+[auto_tama]
+mode = "off"
+classifier_model = "sonnet"
+max_denials = 20
+max_consecutive_denials = 3
+personality_modifiers = true
+warn_burn_rate = true
+
+[vcs]
+backend = "auto"
+branch_prefix = "twocol"
+
+[buddy]
+enabled = true
 
 [meta]
 last_cc_version = ""
@@ -47,6 +64,7 @@ last_cc_version = ""
 class ClaudeConfig:
     model: str = ""
     permission_mode: str = "default"
+    bypass_permissions: bool = False
     allowed_tools: list[str] = field(default_factory=list)
     extra_args: list[str] = field(default_factory=list)
 
@@ -71,7 +89,29 @@ class ThemeConfig:
 class BehaviorConfig:
     stream_single_column: bool = True
     show_cost: bool = True
+    persist_sessions: bool = True
     five_hour_budget_usd: float = 0.0
+
+
+@dataclass
+class AutoTamaConfig:
+    mode: str = "off"
+    classifier_model: str = "sonnet"
+    max_denials: int = 20
+    max_consecutive_denials: int = 3
+    personality_modifiers: bool = True
+    warn_burn_rate: bool = True
+
+
+@dataclass
+class VcsConfig:
+    backend: str = "auto"
+    branch_prefix: str = "twocol"
+
+
+@dataclass
+class BuddyConfig:
+    enabled: bool = True
 
 
 @dataclass
@@ -89,6 +129,9 @@ class Config:
     layout: LayoutConfig = field(default_factory=LayoutConfig)
     theme: ThemeConfig = field(default_factory=ThemeConfig)
     behavior: BehaviorConfig = field(default_factory=BehaviorConfig)
+    auto_tama: AutoTamaConfig = field(default_factory=AutoTamaConfig)
+    vcs: VcsConfig = field(default_factory=VcsConfig)
+    buddy: BuddyConfig = field(default_factory=BuddyConfig)
     meta: MetaConfig = field(default_factory=MetaConfig)
     _config_path: Path | None = field(default=None, repr=False)
 
@@ -127,6 +170,9 @@ def load_config(path: Path | None = None) -> Config:
         layout=LayoutConfig(**_merge(LayoutConfig, raw.get("layout", {}))),
         theme=ThemeConfig(**_merge(ThemeConfig, raw.get("theme", {}))),
         behavior=BehaviorConfig(**_merge(BehaviorConfig, raw.get("behavior", {}))),
+        auto_tama=AutoTamaConfig(**_merge(AutoTamaConfig, raw.get("auto_tama", {}))),
+        vcs=VcsConfig(**_merge(VcsConfig, raw.get("vcs", {}))),
+        buddy=BuddyConfig(**_merge(BuddyConfig, raw.get("buddy", {}))),
         meta=MetaConfig(**_merge(MetaConfig, raw.get("meta", {}))),
         _config_path=config_file,
     )
