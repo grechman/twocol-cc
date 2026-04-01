@@ -22,6 +22,7 @@ from ._patch_banner import print_banner
 from ._patch_commands import EXTRA_COMMANDS, handle_extra_commands
 from .autocols import auto_columns
 from .bookmarks import BOOKMARK_COMMANDS, handle_bookmark_command
+from .auto_tama import TAMA_COMMANDS, AutoTama, handle_auto_tama_command
 from .branches import BRANCH_COMMANDS, handle_branch_command
 from .buddy import EXTRA_BUDDY_COMMANDS, handle_buddy_command, roll_companion, render_compact
 from .cache import CACHE_COMMANDS, get_cached, handle_cache_command, set_cached
@@ -74,6 +75,7 @@ _LOCAL_COMMANDS = {
     "/theme", "/export", "/bookmark", "/bookmarks", "/goto",
     "/diff", "/template", "/cache", "/plugins",
     "/branch", "/branches", "/switch",
+    "/auto-tama",
 }
 
 
@@ -137,6 +139,7 @@ _BUILTIN_COMMANDS: dict[str, str] = {
     **CACHE_COMMANDS,
     **PLUGIN_COMMANDS,
     **BRANCH_COMMANDS,
+    **TAMA_COMMANDS,
     # Claude Code built-in (interactive only)
     "/compact": "Compact conversation context",
     "/context": "Show context window usage",
@@ -198,6 +201,17 @@ def main() -> None:
     # Detect VCS backend
     from .vcs import detect_vcs
     _state["vcs_backend"] = detect_vcs(config)
+
+    # Initialize Auto-Tama
+    auto_tama = AutoTama.from_config(config.auto_tama)
+    _state["auto_tama"] = auto_tama
+
+    # Apply companion personality modifiers if companion exists
+    companion = _state.get("companion")
+    if companion:
+        from .buddy import get_personality_modifiers
+        modifiers = get_personality_modifiers(companion)
+        auto_tama.apply_personality_modifiers(modifiers)
 
     claude_bin = shutil.which("claude")
     if not claude_bin:
@@ -632,6 +646,11 @@ def _handle_command(
         handle_plugins_command(arg, console, plugins)
         return True
 
+    # Auto-Tama
+    if name == "/auto-tama":
+        handle_auto_tama_command(arg, console, _state)
+        return True
+
     # Branches
     if name in ("/branch", "/branches", "/switch"):
         handle_branch_command(name, arg, messages, console, _state)
@@ -733,6 +752,7 @@ def _handle_command(
         console.print(f"  [bold {c}]/branch[/] merge <n> Merge branch into current")
         console.print(f"  [bold {c}]/branch[/] delete <n> Delete a branch")
         console.print(f"  [bold {c}]/switch[/] <label>   Switch branch")
+        console.print(f"  [bold {c}]/auto-tama[/] [mode] Auto-Tama: off, advisory, gate")
         console.print(f"  [bold {c}]/plugins[/]          List loaded plugins")
         console.print(f"  [bold {c}]/buddy[/]            Your coding companion")
         console.print(f"  [bold {c}]/setup[/]            Reconfigure plan/budget")

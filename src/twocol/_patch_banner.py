@@ -59,6 +59,39 @@ def print_banner(version: str, config, state: dict, console) -> None:
     if budget > 0:
         chips.append(f"${budget:.2f}/5h")
 
+    # VCS backend chip
+    vcs = state.get("vcs_backend")
+    if vcs is not None:
+        vcs_type = type(vcs).__name__
+        if "Git" in vcs_type:
+            chips.append("vcs: git")
+        elif "Jujutsu" in vcs_type:
+            chips.append("vcs: jj")
+        else:
+            chips.append(f"vcs: {vcs_type}")
+    else:
+        chips.append("vcs: none")
+
+    # Auto-Tama mode chip
+    tama = state.get("auto_tama")
+    if tama is not None:
+        tama_mode = getattr(tama, "mode", "off")
+        if tama_mode != "off":
+            chips.append(f"tama: {tama_mode}")
+
+    # Bypass-permissions chip
+    if getattr(config.claude, "bypass_permissions", False):
+        chips.append("bypass-perms")
+
+    # Current branch chip (only if on a non-default branch)
+    if vcs is not None:
+        try:
+            current = vcs.current_branch()
+            if current and current not in ("main", "master", "trunk", ""):
+                chips.append(f"branch: {current}")
+        except Exception:
+            pass
+
     if state.get("session_name"):
         chips.append(f"session: {state['session_name']}")
 
