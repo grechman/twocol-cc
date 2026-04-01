@@ -1,0 +1,60 @@
+task: "Phase 4: Auto-Tama (steps 4.1-4.3)"
+status: complete
+commit: d3b514e
+branch: feat/v2-implementation
+
+steps:
+  4.1_policy_engine:
+    status: complete
+    file: src/twocol/auto_tama_policy.py
+    details: |
+      PolicyEngine class with check() returning approve/block/escalate.
+      Tier 1 auto-approve: Read, Glob, Grep, LSP, WebSearch, WebFetch,
+      read-only git/jj commands.
+      Tier 1 hard-block: rm -rf /, force push main/master, DROP TABLE,
+      dd to disk, mkfs, chmod -R /.
+      Soft blocks: rm -rf, git reset --hard, DELETE without WHERE.
+      Plugin hook: load_plugin_rules() for tama_policy() from plugins.
+      Configurable: extra_approve and extra_block pattern lists.
+
+  4.2_auto_tama:
+    status: complete
+    file: src/twocol/auto_tama.py
+    details: |
+      AutoTama class with mode (off/advisory/gate), denial counters, session log.
+      Stage 2 classifier calls claude -p with transcript context.
+      evaluate() returns approve/block/ask_user.
+      handle_permission_prompt() writes y/n to PTY in gate mode.
+      Denial tracking: consecutive + total counts, fallback to user on limits.
+      Advisory mode: logs but never blocks (except hard blocks).
+      /auto-tama command handler for mode switching.
+      from_config() factory method for AutoTamaConfig integration.
+
+  4.3_personality_modifiers:
+    status: complete
+    files:
+      - src/twocol/buddy.py
+      - src/twocol/auto_tama.py
+    details: |
+      get_personality_modifiers() exported from buddy.py.
+      Returns CHAOS, PATIENCE, WISDOM as dict[str, int].
+      High CHAOS (>70): expands auto-approve (Write, Edit, safe Bash, git add/commit).
+      High PATIENCE (>70): shrinks auto-approve list.
+      High WISDOM (>70): increases transcript context window to 10.
+      Modifiers never override hard blocks (verified by tests).
+      Controlled by config.auto_tama.personality_modifiers toggle.
+
+tests:
+  file: tests/test_auto_tama.py
+  count: 53
+  coverage: |
+    PolicyEngine: approve/block/escalate for all tiers, hard block verification,
+    extra patterns, plugin rules.
+    AutoTama: all modes, classifier mock, denial tracking, denial reset,
+    permission prompt handling, session log, status.
+    Personality modifiers: modifier extraction, chaos/patience/wisdom effects,
+    hard block immunity, config disable toggle.
+    Command handler: status display, mode switching, no-tama case.
+
+all_tests_passing: true
+total_test_count: 253

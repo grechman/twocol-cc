@@ -1,0 +1,56 @@
+task: phase-5
+title: "Integration (steps 5.1-5.4)"
+status: complete
+commit: 6967b30
+branch: feat/v2-implementation
+files_changed:
+  - src/twocol/app.py
+  - src/twocol/_patch_banner.py
+  - src/twocol/_patch_commands.py
+
+steps:
+  5.1_wire_auto_tama:
+    status: complete
+    details: |
+      - Imported AutoTama, TAMA_COMMANDS, handle_auto_tama_command into app.py
+      - Added AutoTama.from_config() initialization at startup, stored in _state["auto_tama"]
+      - Applied companion personality modifiers if companion exists
+      - Added /auto-tama to _LOCAL_COMMANDS set
+      - Added TAMA_COMMANDS to _BUILTIN_COMMANDS dict
+      - Added /auto-tama command routing in _handle_command()
+      - Added /auto-tama to /help text output
+    already_wired:
+      - VCS detection (Phase 2)
+      - PTY wrapper and ScreenParser (Phase 3)
+      - Branch command routing
+      - Diff command routing with state
+
+  5.2_banner_status_chips:
+    status: complete
+    details: |
+      - VCS backend type chip: shows git/jj/none based on class name
+      - Auto-Tama mode chip: shows tama mode only when not "off"
+      - Bypass-permissions chip: shows "bypass-perms" when enabled
+      - Current branch chip: shows branch name if not main/master/trunk
+
+  5.3_linux_clipboard:
+    status: complete
+    details: |
+      - Added _find_linux_clipboard() helper using shutil.which()
+      - Detection order: wl-copy (Wayland) -> xclip (X11) -> xsel (X11 fallback)
+      - Separated macOS (Darwin) from Linux in the platform check
+      - Clear error message when no clipboard tool found
+
+  5.4_cross_branch_search:
+    status: complete
+    details: |
+      - Added --all flag parsing to /search command
+      - _cmd_search_all_branches() reads .twocol/sessions/*.json files
+      - Results formatted as [branch-name] msg#N (user|assistant): ...context...
+      - Handles both list and tuple message formats from JSON
+      - Graceful handling when sessions dir doesn't exist
+
+verification:
+  - All three modified files pass ast.parse() syntax check
+  - All imports resolve correctly (tested via direct import)
+  - Existing functionality preserved (no breaking changes)

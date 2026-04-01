@@ -1,0 +1,41 @@
+phase: 1
+name: Config Expansion
+status: complete
+steps:
+  1.1:
+    status: complete
+    summary: >
+      Added AutoTamaConfig (mode, classifier_model, max_denials,
+      max_consecutive_denials, personality_modifiers, warn_burn_rate),
+      VcsConfig (backend, branch_prefix), BuddyConfig (enabled) dataclasses.
+      Added bypass_permissions to ClaudeConfig, persist_sessions to
+      BehaviorConfig. Wired all into Config, load_config(), _merge(),
+      DEFAULT_CONFIG.
+    files_modified:
+      - src/twocol/config.py
+      - tests/test_config.py
+  1.2:
+    status: complete
+    summary: >
+      Updated config.example.toml with new [auto_tama], [vcs], [buddy]
+      sections including descriptive comments. Added bypass_permissions
+      and persist_sessions to existing sections.
+    files_modified:
+      - config.example.toml
+  1.3:
+    status: complete
+    summary: >
+      Added --bypass-permissions, --auto-tama, --vcs, --teleport CLI flags
+      to _parse_args(). Each overrides the corresponding config field.
+      --teleport sets config.meta.last_session_id for session resume.
+    files_modified:
+      - src/twocol/app.py
+commits:
+  - sha: 0a772d3
+    message: "feat(config): add AutoTama, VCS, Buddy config sections and CLI flags"
+tests:
+  - 43 existing test_config.py tests pass
+  - config.example.toml parses via tomllib
+  - new config sections parse with correct defaults and overrides
+  - CLI flags set correct config values
+blockers: none

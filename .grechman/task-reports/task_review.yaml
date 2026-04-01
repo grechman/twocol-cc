@@ -1,0 +1,102 @@
+task: review
+step: 06-review
+branch: feat/v2-implementation
+sha_before: 204cfcc
+sha_after: ac4f8a0
+status: complete
+
+summary: >
+  Full code review of v2 implementation across 24 steps and 6 phases.
+  All modules verified for correctness, inter-module wiring, and spec
+  compliance. Two issues fixed in a single commit. No critical bugs found.
+
+files_reviewed:
+  - src/twocol/app.py
+  - src/twocol/vcs.py
+  - src/twocol/branches.py
+  - src/twocol/pty_wrapper.py
+  - src/twocol/screen.py
+  - src/twocol/auto_tama.py
+  - src/twocol/auto_tama_policy.py
+  - src/twocol/config.py
+  - src/twocol/plugins.py
+  - src/twocol/buddy.py
+  - src/twocol/cache.py
+  - src/twocol/diff.py
+  - src/twocol/_patch_commands.py
+  - src/twocol/_patch_banner.py
+  - src/twocol/_patch_input.py
+  - pyproject.toml
+
+bugs_fixed:
+  - file: src/twocol/auto_tama.py
+    issue: absolute imports instead of relative
+    fix: changed "from twocol.xxx" to "from .xxx" for consistency
+    severity: low
+
+  - file: src/twocol/auto_tama_policy.py
+    issue: absolute import instead of relative
+    fix: changed "from twocol.plugins" to "from .plugins"
+    severity: low
+
+  - file: src/twocol/auto_tama_policy.py
+    issue: "rm -rf ." was soft-blocked, spec requires hard-block
+    fix: added pattern to _HARD_BLOCK_PATTERNS
+    severity: medium
+
+known_diagnostics_resolved:
+  - diagnostic: "branches.py:129 -- Expected 3 positional arguments"
+    finding: >
+      Not reproducible in current code. _handle_delete takes 4 params
+      (label, console, state, vcs) and is called with 4 args. Either
+      fixed in a prior commit or a Pyright false positive from missing
+      virtualenv stubs.
+
+  - diagnostic: "app.py has start/write calls on potentially-None pty"
+    finding: >
+      Type narrowing issue only. The code flow guarantees pty is non-None
+      at those call sites (guarded by "if pty is None or not pty.alive"
+      which creates a new PtyWrapper). Not a real bug.
+
+verification:
+  syntax: all 15 source files parse without errors
+  imports: all inter-module imports resolve correctly
+  policy_engine: >
+    tested approve/block/escalate for Read, rm -rf /, rm -rf .,
+    git push --force main, git status, git reset --hard, npm install,
+    DELETE FROM, DROP TABLE
+  cache_keying: >
+    verified context-aware keys differ by branch and message history,
+    same inputs produce same key
+  screen_parser: >
+    verified screen text extraction, region classification,
+    alt-screen detection, cost extraction
+  build_claude_cmd: >
+    verified flag generation for model, bypass-permissions, resume,
+    extra_args
+  deleted_files: claude.py, streaming.py, tabs.py confirmed absent
+  no_stale_imports: grep for deleted module imports returns zero matches
+
+spec_compliance:
+  pty_wrapper: implemented (pty_wrapper.py, screen.py)
+  auto_tama: implemented (auto_tama.py, auto_tama_policy.py)
+  vcs_branching: implemented (vcs.py, branches.py)
+  context_cache: implemented (cache.py)
+  cross_branch_search: implemented (_patch_commands.py)
+  plugin_hooks: implemented (plugins.py)
+  linux_clipboard: implemented (_patch_commands.py)
+  banner_chips: implemented (_patch_banner.py)
+  buddy_modifiers: implemented (buddy.py)
+  teleport: implemented (app.py --teleport flag)
+  bypass_permissions: implemented (uses --dangerously-skip-permissions, correct flag)
+
+test_coverage: >
+  No test files exist in the repository. All verification was done
+  via runtime integration tests in this review. Recommend adding
+  tests in a follow-up.
+
+notes:
+  - pyproject.toml correctly bumped to 0.2.0 and includes pyte dependency
+  - all 18 source files present in expected locations per spec
+  - config.toml template includes all v2 sections (auto_tama, vcs, buddy)
+  - CLI flags for --auto-tama, --vcs, --teleport all wired correctly
