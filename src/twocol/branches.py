@@ -14,6 +14,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from .plugins import notify_branch_event
 from .vcs import VcsBackend
 
 BRANCH_COMMANDS: dict[str, str] = {
@@ -125,7 +126,7 @@ def handle_branch_command(
 
         # /branch delete <name>
         if len(parts) >= 2 and parts[0] == "delete":
-            return _handle_delete(parts[1], console, vcs)
+            return _handle_delete(parts[1], console, state, vcs)
 
         # /branch [label] -- create a new branch
         label = parts[0] if parts else _next_auto_label()
@@ -188,6 +189,7 @@ def _handle_create(
         f"Conversation continues fresh."
     )
     messages.clear()
+    notify_branch_event(state.get("plugins", []), "create", label, vcs)
     return True
 
 
@@ -265,6 +267,7 @@ def _handle_switch(
         count = 0
 
     console.print(f"Switched to branch '{label}' ({count} message(s) restored).")
+    notify_branch_event(state.get("plugins", []), "switch", label, vcs)
     return True
 
 
@@ -306,12 +309,14 @@ def _handle_merge(
         count = len(messages)
 
     console.print(f"Merged '{label}' into current branch ({count} total messages).")
+    notify_branch_event(state.get("plugins", []), "merge", label, vcs)
     return True
 
 
 def _handle_delete(
     label: str,
     console,
+    state: dict,
     vcs: VcsBackend | None,
 ) -> bool:
     """Delete a branch and its session file."""
@@ -335,4 +340,5 @@ def _handle_delete(
 
     _delete_session(label)
     console.print(f"Deleted branch '{label}'.")
+    notify_branch_event(state.get("plugins", []), "delete", label, vcs)
     return True

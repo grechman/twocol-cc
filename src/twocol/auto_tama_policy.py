@@ -135,17 +135,12 @@ class PolicyEngine:
     def load_plugin_rules(self, plugins: list[Plugin]) -> None:
         """Load custom allow/block rules from plugins.
 
-        Each plugin may expose a ``tama_policy()`` function that returns
+        Each plugin may expose a ``tama_policy`` callable that returns
         ``{"approve": [...], "block": [...]}`` where each list contains
         regex pattern strings.
         """
         for plugin in plugins:
-            policy_fn = getattr(plugin, "tama_policy", None)
-            if policy_fn is None:
-                # Check if the underlying module has tama_policy
-                module = getattr(plugin, "_module", None)
-                if module:
-                    policy_fn = getattr(module, "tama_policy", None)
+            policy_fn = plugin.tama_policy
             if policy_fn is None:
                 continue
             try:

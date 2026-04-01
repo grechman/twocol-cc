@@ -8,9 +8,8 @@ permission prompts, and status lines.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Sequence
 
 import pyte
 

@@ -1,0 +1,56 @@
+task: phase-6
+title: "Polish (steps 6.1-6.4)"
+status: complete
+branch: feat/v2-implementation
+files_changed:
+  - src/twocol/cache.py
+  - src/twocol/plugins.py
+  - src/twocol/branches.py
+  - src/twocol/auto_tama_policy.py
+  - src/twocol/app.py
+  - src/twocol/screen.py
+  - src/twocol/pty_wrapper.py
+  - pyproject.toml
+
+steps:
+  6.1_context_aware_cache:
+    status: complete
+    details: |
+      - Changed cache_key() to use SHA256(prompt + last_3_message_hashes + branch_name)
+      - Updated get_cached() and set_cached() with messages and branch_name kwargs
+      - Added is_cache_disabled() to skip cache when auto_tama.mode == "gate"
+      - Cache entries now store branch name and context hash
+      - Updated app.py call sites to pass messages and branch name to cache functions
+
+  6.2_plugin_hooks:
+    status: complete
+    details: |
+      - Added on_branch and tama_policy optional callbacks to Plugin dataclass
+      - Added notify_branch_event() helper in plugins.py
+      - Updated _load_plugin() to extract on_branch and tama_policy from modules
+      - Added notify_branch_event() calls in branches.py for create, switch, merge, delete
+      - Updated auto_tama_policy.py load_plugin_rules() to use Plugin.tama_policy directly
+      - Stored plugins list in _state["plugins"] for branch hook access
+
+  6.3_pyproject_toml:
+    status: complete
+    details: |
+      - Bumped version from 0.1.0 to 0.2.0
+      - Added markdown-it-py>=3.0 to dependencies (was undeclared but imported by renderer.py)
+      - pyte>=0.8 already present from Phase 3
+
+  6.4_cleanup:
+    status: complete
+    details: |
+      - Removed unused imports from app.py: uuid, ANSI, render_compact, RegionType, get_theme, json
+      - Removed dead _parse_result() function from app.py (obsolete after PTY rewrite)
+      - Removed unused imports from screen.py: field, Sequence
+      - Removed unused import from pty_wrapper.py: sys
+      - test_config.py imports (AutoTamaConfig, BuddyConfig, VcsConfig) are actually used in tests, left intact
+      - All imports verified: python -c "import twocol; from twocol import app, renderer, config, vcs, branches, pty_wrapper, screen, auto_tama, auto_tama_policy, buddy, cache, plugins"
+      - All 253 tests pass
+
+verification:
+  imports_resolve: true
+  tests_pass: true
+  test_count: 253

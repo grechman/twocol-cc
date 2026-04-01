@@ -27,6 +27,8 @@ class Plugin:
     commands: dict[str, str] = field(default_factory=dict)
     handle_command: Callable[..., bool] | None = None
     on_response: Callable[[str, Any], str | None] | None = None
+    on_branch: Callable[..., None] | None = None
+    tama_policy: Callable[[], dict[str, list[str]]] | None = None
 
 
 def _load_plugin(path: Path) -> Plugin | None:
@@ -48,11 +50,20 @@ def _load_plugin(path: Path) -> Plugin | None:
             module, "on_response", None
         )
 
+        on_branch: Callable[..., None] | None = getattr(
+            module, "on_branch", None
+        )
+        tama_pol: Callable[[], dict[str, list[str]]] | None = getattr(
+            module, "tama_policy", None
+        )
+
         return Plugin(
             name=path.stem,
             commands=commands,
             handle_command=handle_cmd,
             on_response=on_resp,
+            on_branch=on_branch,
+            tama_policy=tama_pol,
         )
     except Exception as exc:  # noqa: BLE001
         # One bad plugin must not crash the app.
@@ -71,6 +82,21 @@ def load_plugins() -> list[Plugin]:
         if plugin is not None:
             plugins.append(plugin)
     return plugins
+
+
+def notify_branch_event(
+    plugins: list[Plugin],
+    event: str,
+    branch_name: str,
+    vcs_backend: Any = None,
+) -> None:
+    """Call ``on_branch`` hooks on all plugins that define one."""
+    for plugin in plugins:
+        if plugin.on_branch is not None:
+            try:
+                plugin.on_branch(event, branch_name, vcs_backend)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def handle_plugins_command(

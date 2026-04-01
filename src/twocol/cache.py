@@ -12,19 +12,66 @@ CACHE_COMMANDS = {"/cache": "Toggle response caching"}
 CACHE_DIR = Path.home() / ".twocol-cache"
 
 
-def cache_key(prompt: str, session_id: str | None) -> str:
-    """Return a SHA-256 hex digest of the prompt text."""
-    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+def cache_key(
+    prompt: str,
+    session_id: str | None,
+    *,
+    messages: list[tuple[str, str]] | None = None,
+    branch_name: str = "",
+) -> str:
+    """Return a SHA-256 hex digest incorporating prompt, recent context, and branch.
+
+    The key is ``SHA256(prompt + last_3_message_hashes + branch_name)`` so that
+    the same prompt in different conversational contexts or branches produces
+    different cache entries.
+    """
+    parts = [prompt]
+
+    # Include hashes of the last 3 messages for context awareness.
+    if messages:
+        for _role, text in messages[-3:]:
+            parts.append(hashlib.sha256(text.encode("utf-8")).hexdigest())
+
+    if branch_name:
+        parts.append(branch_name)
+
+    combined = "\0".join(parts)
+    return hashlib.sha256(combined.encode("utf-8")).hexdigest()
 
 
-def _entry_path(prompt: str, session_id: str | None) -> Path:
-    """Return the JSON file path for a given prompt."""
-    return CACHE_DIR / f"{cache_key(prompt, session_id)}.json"
+def _entry_path(
+    prompt: str,
+    session_id: str | None,
+    *,
+    messages: list[tuple[str, str]] | None = None,
+    branch_name: str = "",
+) -> Path:
+    """Return the JSON file path for a given prompt + context."""
+    key = cache_key(prompt, session_id, messages=messages, branch_name=branch_name)
+    return CACHE_DIR / f"{key}.json"
 
 
-def get_cached(prompt: str, session_id: str | None) -> tuple[str, float] | None:
+def is_cache_disabled(state: dict) -> bool:
+    """Return True if caching should be skipped.
+
+    Cache is disabled when ``auto_tama.mode == "gate"`` because responses may
+    differ depending on tama decisions for identical prompts.
+    """
+    tama = state.get("auto_tama")
+    if tama is not None and getattr(tama, "mode", "off") == "gate":
+        return True
+    return False
+
+
+def get_cached(
+    prompt: str,
+    session_id: str | None,
+    *,
+    messages: list[tuple[str, str]] | None = None,
+    branch_name: str = "",
+) -> tuple[str, float] | None:
     """Return (response_text, cost) if a cached entry exists, else None."""
-    path = _entry_path(prompt, session_id)
+    path = _entry_path(prompt, session_id, messages=messages, branch_name=branch_name)
     if not path.is_file():
         return None
     try:
@@ -39,6 +86,9 @@ def set_cached(
     session_id: str | None,
     response: str,
     cost: float,
+    *,
+    messages: list[tuple[str, str]] | None = None,
+    branch_name: str = "",
 ) -> None:
     """Write a cache entry as a JSON file."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -46,9 +96,11 @@ def set_cached(
         "prompt": prompt,
         "response": response,
         "cost": cost,
+        "branch": branch_name,
+        "context_hash": cache_key(prompt, session_id, messages=messages, branch_name=branch_name),
         "timestamp": time.time(),
     }
-    path = _entry_path(prompt, session_id)
+    path = _entry_path(prompt, session_id, messages=messages, branch_name=branch_name)
     path.write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding="utf-8")
 
 

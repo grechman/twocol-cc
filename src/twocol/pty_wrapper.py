@@ -12,7 +12,6 @@ import os
 import pty
 import select
 import signal
-import sys
 from typing import Callable
 
 

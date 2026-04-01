@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import json
 import os
 import re
 import shutil
@@ -10,11 +9,9 @@ import subprocess
 import sys
 import termios
 import tty
-import uuid
 from pathlib import Path
 
 from prompt_toolkit.completion import Completer, Completion
-from prompt_toolkit.formatted_text import ANSI
 from rich.console import Console
 from rich.theme import Theme
 
@@ -24,15 +21,15 @@ from .autocols import auto_columns
 from .bookmarks import BOOKMARK_COMMANDS, handle_bookmark_command
 from .auto_tama import TAMA_COMMANDS, AutoTama, handle_auto_tama_command
 from .branches import BRANCH_COMMANDS, handle_branch_command
-from .buddy import EXTRA_BUDDY_COMMANDS, handle_buddy_command, roll_companion, render_compact
-from .cache import CACHE_COMMANDS, get_cached, handle_cache_command, set_cached
+from .buddy import EXTRA_BUDDY_COMMANDS, handle_buddy_command, roll_companion
+from .cache import CACHE_COMMANDS, get_cached, handle_cache_command, is_cache_disabled, set_cached
 from .diff import DIFF_COMMANDS, handle_diff_command
 from .export import EXPORT_COMMANDS, handle_export_command
 from .plugins import PLUGIN_COMMANDS, handle_plugins_command, load_plugins
 from .pty_wrapper import PtyWrapper, build_claude_cmd
-from .screen import ScreenParser, RegionType
+from .screen import ScreenParser
 from .templates import TEMPLATE_COMMANDS, handle_template_command
-from .themes import THEME_COMMANDS, get_theme, handle_theme_command
+from .themes import THEME_COMMANDS, handle_theme_command
 from .visual import format_cost_line, print_separator
 from ._patch_input import (
     bottom_toolbar_factory,
@@ -197,6 +194,7 @@ def main() -> None:
 
     # Load plugins
     plugins = load_plugins()
+    _state["plugins"] = plugins
 
     # Detect VCS backend
     from .vcs import detect_vcs
@@ -309,9 +307,11 @@ def main() -> None:
 
         messages.append(("user", text))
 
-        # Check cache
-        if _state.get("cache_enabled"):
-            cached = get_cached(text, session_id)
+        # Check cache (disabled in gate mode)
+        if _state.get("cache_enabled") and not is_cache_disabled(_state):
+            vcs_be = _state.get("vcs_backend")
+            _branch = vcs_be.current_branch() if vcs_be else ""
+            cached = get_cached(text, session_id, messages=messages, branch_name=_branch)
             if cached:
                 _state["cache_hits"] = _state.get("cache_hits", 0) + 1
                 clean, cost = cached
@@ -345,9 +345,11 @@ def main() -> None:
             cost, _ = cost_info
         total_cost += cost
 
-        # Cache the response
-        if _state.get("cache_enabled") and clean:
-            set_cached(text, session_id, clean, cost)
+        # Cache the response (skip in gate mode)
+        if _state.get("cache_enabled") and clean and not is_cache_disabled(_state):
+            vcs_be = _state.get("vcs_backend")
+            _branch = vcs_be.current_branch() if vcs_be else ""
+            set_cached(text, session_id, clean, cost, messages=messages, branch_name=_branch)
 
         if clean:
             # Run plugin post-processors
@@ -565,18 +567,6 @@ def _get_version(claude_bin: str) -> str:
         return out.stdout.strip().split()[0] if out.stdout.strip() else ""
     except Exception:
         return ""
-
-
-def _parse_result(stdout: str) -> tuple[str, float, str]:
-    try:
-        data = json.loads(stdout)
-        return (
-            data.get("result", stdout),
-            data.get("total_cost_usd", 0.0),
-            data.get("session_id", ""),
-        )
-    except json.JSONDecodeError:
-        return stdout.strip(), 0.0, ""
 
 
 def _handle_command(
