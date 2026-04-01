@@ -16,10 +16,10 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from twocol.auto_tama_policy import PolicyEngine
+from .auto_tama_policy import PolicyEngine
 
 if TYPE_CHECKING:
-    from twocol.config import AutoTamaConfig
+    from .config import AutoTamaConfig
 
 log = logging.getLogger(__name__)
 

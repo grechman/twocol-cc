@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from twocol.plugins import Plugin
+    from .plugins import Plugin
 
 # ---------------------------------------------------------------------------
 # Default rule sets
@@ -41,6 +41,7 @@ _HARD_BLOCK_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\brm\s+(-\w*r\w*f\w*|-\w*f\w*r\w*)\s+/\*"),
     re.compile(r"\brm\s+(-\w*r\w*f\w*|-\w*f\w*r\w*)\s+~\s*$"),
     re.compile(r"\brm\s+(-\w*r\w*f\w*|-\w*f\w*r\w*)\s+~/"),
+    re.compile(r"\brm\s+(-\w*r\w*f\w*|-\w*f\w*r\w*)\s+\.\s*$"),
     # Force push to main/master
     re.compile(r"\bgit\s+push\s+.*--force.*\b(main|master)\b"),
     re.compile(r"\bgit\s+push\s+.*-f\s.*\b(main|master)\b"),
