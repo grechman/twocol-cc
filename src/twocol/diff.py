@@ -1,4 +1,7 @@
-"""Response diffing for twocol-cc: compare assistant responses side-by-side."""
+"""Response diffing for twocol-cc: compare assistant responses side-by-side.
+
+Also supports VCS branch diffs when args are not integers.
+"""
 
 from __future__ import annotations
 
@@ -6,8 +9,10 @@ import difflib
 
 from rich.console import Console
 
+from .vcs import VcsBackend
+
 DIFF_COMMANDS: dict[str, str] = {
-    "/diff": "Compare last two responses",
+    "/diff": "Compare responses or VCS branches",
 }
 
 
@@ -15,14 +20,20 @@ def handle_diff_command(
     arg: str,
     messages: list[tuple[str, str]],
     console: Console,
+    state: dict | None = None,
 ) -> bool:
-    """Handle /diff [N M]. Returns True if handled."""
+    """Handle /diff [N M] or /diff <branch1> <branch2>. Returns True if handled."""
     # Collect assistant messages with their 1-based indices (within assistant-only list)
     assistant_msgs: list[str] = [
         text for role, text in messages if role == "assistant"
     ]
 
     if arg.strip():
+        parts = arg.split()
+        # If we have exactly 2 args and they are NOT both integers,
+        # treat as VCS branch diff
+        if len(parts) == 2 and not (parts[0].isdigit() and parts[1].isdigit()):
+            return _diff_branches(parts[0], parts[1], console, state)
         return _diff_by_index(arg, assistant_msgs, console)
     return _diff_last_two(assistant_msgs, console)
 
@@ -122,3 +133,48 @@ def _show_diff(
 def _escape(text: str) -> str:
     """Escape Rich markup characters in diff content."""
     return text.replace("[", "\\[")
+
+
+# ------------------------------------------------------------------
+# /diff <branch1> <branch2> — VCS code diff between branches
+# ------------------------------------------------------------------
+
+def _diff_branches(
+    branch_a: str,
+    branch_b: str,
+    console: Console,
+    state: dict | None,
+) -> bool:
+    """Diff code between two VCS branches."""
+    vcs: VcsBackend | None = state.get("vcs_backend") if state else None
+    if vcs is None:
+        console.print(
+            "[yellow]No VCS backend available. "
+            "Branch diff requires git or jj.[/]"
+        )
+        return True
+
+    try:
+        output = vcs.diff_branches(branch_a, branch_b)
+    except Exception as e:
+        console.print(f"[red]VCS diff error: {e}[/]")
+        return True
+
+    if not output.strip():
+        console.print("[dim]No differences between branches.[/]")
+        return True
+
+    # Render with the same coloring as response diffs
+    for line in output.splitlines():
+        if line.startswith("+++") or line.startswith("---"):
+            console.print(f"[bold]{_escape(line)}[/]")
+        elif line.startswith("@@"):
+            console.print(f"[cyan]{_escape(line)}[/]")
+        elif line.startswith("+"):
+            console.print(f"[green]{_escape(line)}[/]")
+        elif line.startswith("-"):
+            console.print(f"[red]{_escape(line)}[/]")
+        else:
+            console.print(f"[dim]{_escape(line)}[/]")
+
+    return True

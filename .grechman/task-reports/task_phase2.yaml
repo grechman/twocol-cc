@@ -1,0 +1,44 @@
+task: phase-2-vcs-abstraction
+status: complete
+steps_completed:
+  - step: "2.1"
+    description: "Created VcsBackend ABC in src/twocol/vcs.py"
+    details: "Abstract base class with methods: create_branch, switch_branch, delete_branch, merge_branch, list_branches, diff_branches, current_branch, is_available. Branch names auto-prefixed with config.vcs.branch_prefix."
+  - step: "2.2"
+    description: "Implemented GitBackend(VcsBackend) in vcs.py"
+    details: "Uses subprocess.run for all git commands. Handles stash/unstash around branch switches. Parses git branch --list output to strip prefix."
+  - step: "2.3"
+    description: "Implemented JujutsuBackend(VcsBackend) in vcs.py"
+    details: "Uses jj new + bookmark set for create, jj edit for switch, jj squash --from for merge. Parses jj log output for branch listing."
+  - step: "2.4"
+    description: "Added detect_vcs(config) factory function"
+    details: "Respects config.vcs.backend override (git/jj/auto). Auto mode prefers jj over git. Uses shutil.which for binary detection + is_available() for repo detection. Returns None if neither available."
+  - step: "2.5"
+    description: "Rewrote branches.py to use VCS backend"
+    details: "Replaced in-memory dict with VCS operations + session file persistence in .twocol/sessions/{name}.json. Added /branch merge and /branch delete subcommands. Graceful fallback when no VCS available. Preserves state['switch_to'] pattern for app.py main loop. Auto-creates .twocol/ dir and adds to .gitignore."
+  - step: "2.6"
+    description: "Added VCS code diff to diff.py"
+    details: "handle_diff_command now accepts optional state param. Non-integer args trigger VCS branch diff via vcs.diff_branches(). Existing integer diff behavior unchanged. Output rendered with same Rich coloring."
+
+files_created:
+  - src/twocol/vcs.py
+
+files_modified:
+  - src/twocol/branches.py
+  - src/twocol/diff.py
+  - src/twocol/app.py
+
+app_py_changes:
+  - "Added VCS detection on startup: _state['vcs_backend'] = detect_vcs(config)"
+  - "Passed state to handle_diff_command call"
+  - "Updated /help text with /branch merge, /branch delete, /diff <a> <b>"
+
+tests:
+  existing: "200 passed (0.36s)"
+  regression: none
+
+notes:
+  - "branches.py no longer uses state['branches'] dict -- VCS is the source of truth"
+  - "Session files store messages + session_id + created timestamp as JSON"
+  - ".twocol/ directory is gitignored automatically on first branch creation"
+  - "VCS detection is lazy import in app.py main() to avoid circular imports"

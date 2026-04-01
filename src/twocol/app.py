@@ -8,6 +8,8 @@ import re
 import shutil
 import subprocess
 import sys
+import termios
+import tty
 import uuid
 from pathlib import Path
 
@@ -26,10 +28,11 @@ from .cache import CACHE_COMMANDS, get_cached, handle_cache_command, set_cached
 from .diff import DIFF_COMMANDS, handle_diff_command
 from .export import EXPORT_COMMANDS, handle_export_command
 from .plugins import PLUGIN_COMMANDS, handle_plugins_command, load_plugins
-from .tabs import TAB_COMMANDS, handle_tab_command, init_tabs
+from .pty_wrapper import PtyWrapper, build_claude_cmd
+from .screen import ScreenParser, RegionType
 from .templates import TEMPLATE_COMMANDS, handle_template_command
 from .themes import THEME_COMMANDS, get_theme, handle_theme_command
-from .visual import TimedStatus, format_cost_line, print_separator
+from .visual import format_cost_line, print_separator
 from ._patch_input import (
     bottom_toolbar_factory,
     create_prompt_session,
@@ -70,7 +73,7 @@ _LOCAL_COMMANDS = {
     "/search", "/pin", "/copy", "/buddy",
     "/theme", "/export", "/bookmark", "/bookmarks", "/goto",
     "/diff", "/template", "/cache", "/plugins",
-    "/branch", "/branches", "/switch", "/tab",
+    "/branch", "/branches", "/switch",
 }
 
 
@@ -134,7 +137,6 @@ _BUILTIN_COMMANDS: dict[str, str] = {
     **CACHE_COMMANDS,
     **PLUGIN_COMMANDS,
     **BRANCH_COMMANDS,
-    **TAB_COMMANDS,
     # Claude Code built-in (interactive only)
     "/compact": "Compact conversation context",
     "/context": "Show context window usage",
@@ -193,8 +195,9 @@ def main() -> None:
     # Load plugins
     plugins = load_plugins()
 
-    # Initialize tabs
-    init_tabs(_state)
+    # Detect VCS backend
+    from .vcs import detect_vcs
+    _state["vcs_backend"] = detect_vcs(config)
 
     claude_bin = shutil.which("claude")
     if not claude_bin:
@@ -216,8 +219,28 @@ def main() -> None:
     session = create_prompt_session(completer, history_path, config, _state, all_commands)
     toolbar = bottom_toolbar_factory(config, _state, all_commands)
 
+    # Build PTY command for interactive Claude.
+    pty_cmd = build_claude_cmd(
+        claude_bin,
+        model=config.claude.model,
+        bypass_permissions=config.claude.bypass_permissions,
+        resume=session_id or "",
+        extra_args=config.claude.extra_args or [],
+    )
+    pty: PtyWrapper | None = None
+    screen = ScreenParser(rows=console.height or 24, cols=console.width or 80)
+    _state["pty"] = None
+    _state["screen"] = screen
+    _state["passthrough_mode"] = False
+
     while True:
         try:
+            # If PTY is active and in passthrough mode, forward raw keys.
+            if _state.get("passthrough_mode") and pty and pty.alive:
+                _run_passthrough(pty, screen, messages, config, plugins)
+                _state["passthrough_mode"] = False
+                continue
+
             if session:
                 text = prompt_with_continuation(
                     session, get_prompt_ansi(_state), toolbar
@@ -241,7 +264,8 @@ def main() -> None:
                 if _handle_command(stripped, config, messages, total_cost, plugins):
                     pass  # handled
                 elif cmd_name in _INTERACTIVE_ONLY:
-                    console.print(f"[dim]{cmd_name} requires interactive Claude Code[/]")
+                    # In PTY mode, forward interactive commands to Claude.
+                    chat_lines.append(line)
                 elif cmd_name not in all_commands:
                     console.print(f"[dim]Unknown command: {cmd_name}[/]")
                 else:
@@ -249,7 +273,7 @@ def main() -> None:
             else:
                 chat_lines.append(line)
 
-        # Handle tab/branch switches
+        # Handle branch switches
         switch = _state.pop("switch_to", None)
         if switch:
             messages.clear()
@@ -286,41 +310,26 @@ def main() -> None:
                 continue
             _state["cache_misses"] = _state.get("cache_misses", 0) + 1
 
-        # Build command
-        cmd = [claude_bin, "-p", "--output-format", "json"]
-        if session_id:
-            cmd.extend(["--resume", session_id])
-        if config.claude.model:
-            cmd.extend(["--model", config.claude.model])
-        if config.claude.permission_mode != "default":
-            cmd.extend(["--permission-mode", config.claude.permission_mode])
-        for tool in config.claude.allowed_tools:
-            cmd.extend(["--allowedTools", tool])
-        cmd.extend(config.claude.extra_args)
-        cmd.append(text)
+        # Start PTY if not already running.
+        if pty is None or not pty.alive:
+            pty = PtyWrapper(pty_cmd)
+            pty.start()
+            _state["pty"] = pty
+            screen.reset()
+            # Let Claude initialize before sending input.
+            _drain_pty_output(pty, screen, timeout=1.0)
 
-        # Run query with timed spinner
-        with TimedStatus(console):
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True,
-                encoding="utf-8", stdin=subprocess.DEVNULL,
-            )
+        # Send user text to PTY (type it + Enter).
+        pty.write((text + "\n").encode("utf-8"))
 
-        if proc.returncode != 0:
-            err = proc.stderr.strip() or "unknown error"
-            console.print(f"[red]{err}[/]")
-            continue
+        # Read PTY output until Claude finishes responding.
+        clean, cost = _collect_response(pty, screen, console)
 
-        result_text, cost, sid = _parse_result(proc.stdout)
-        if sid:
-            session_id = sid
-            config.meta.last_session_id = sid
-            try:
-                save_meta(config)
-            except Exception:
-                pass
+        # Try to extract cost from screen output.
+        cost_info = screen.extract_cost()
+        if cost_info:
+            cost, _ = cost_info
         total_cost += cost
-        clean = result_text.strip()
 
         # Cache the response
         if _state.get("cache_enabled") and clean:
@@ -344,18 +353,16 @@ def main() -> None:
             console.print(rendered)
             messages.append(("assistant", clean))
 
-            # Update current tab
-            if "tabs" in _state:
-                idx = _state.get("active_tab", 0)
-                _state["tabs"][idx]["messages"] = list(messages)
-                _state["tabs"][idx]["total_cost"] = total_cost
-
             if config.behavior.show_cost:
                 cost_line = format_cost_line(
                     cost, total_cost, config.behavior.five_hour_budget_usd
                 )
                 console.print(cost_line)
             console.print()
+
+    # Cleanup PTY on exit.
+    if pty and pty.alive:
+        pty.stop()
 
 
 def _check_cc_update(version: str, config: Config) -> None:
@@ -505,7 +512,7 @@ def _handle_command(
 
     # Diff
     if name == "/diff":
-        handle_diff_command(arg, messages, console)
+        handle_diff_command(arg, messages, console, state=_state)
         return True
 
     # Templates
@@ -529,14 +536,6 @@ def _handle_command(
     # Branches
     if name in ("/branch", "/branches", "/switch"):
         handle_branch_command(name, arg, messages, console, _state)
-        return True
-
-    # Tabs
-    if name == "/tab":
-        _state["messages"] = messages
-        _state["session_id"] = config.meta.last_session_id
-        _state["total_cost"] = total_cost
-        handle_tab_command(arg, console, _state)
         return True
 
     # Plugin commands
@@ -626,13 +625,15 @@ def _handle_command(
         console.print(f"  [bold {c}]/copy[/] [n]         Copy response to clipboard")
         console.print(f"  [bold {c}]/export[/] [md|html|json] Export conversation")
         console.print(f"  [bold {c}]/diff[/] [N M]       Compare responses")
+        console.print(f"  [bold {c}]/diff[/] <a> <b>     Diff code between VCS branches")
         console.print(f"  [bold {c}]/bookmark[/] [label] Bookmark position")
         console.print(f"  [bold {c}]/goto[/] <label>     Jump to bookmark")
         console.print(f"  [bold {c}]/template[/]         Prompt templates")
         console.print(f"  [bold {c}]/cache[/]            Toggle response caching")
         console.print(f"  [bold {c}]/branch[/] [label]   Branch conversation")
+        console.print(f"  [bold {c}]/branch[/] merge <n> Merge branch into current")
+        console.print(f"  [bold {c}]/branch[/] delete <n> Delete a branch")
         console.print(f"  [bold {c}]/switch[/] <label>   Switch branch")
-        console.print(f"  [bold {c}]/tab[/] [new|list|N] Session tabs")
         console.print(f"  [bold {c}]/plugins[/]          List loaded plugins")
         console.print(f"  [bold {c}]/buddy[/]            Your coding companion")
         console.print(f"  [bold {c}]/setup[/]            Reconfigure plan/budget")
